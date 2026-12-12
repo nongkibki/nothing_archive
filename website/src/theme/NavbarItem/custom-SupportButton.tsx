@@ -1,12 +1,3 @@
-/**
- * @file custom-SupportButton.tsx
- * @description Button component displayed in the navigation bar to trigger the global support/donation modal.
- * Uses official Google Material Symbols Outlined volunteer_activism icon path.
- * 
- * Layer: Navigation theme components.
- * Boundary: Dispatches CustomEvent 'open-support-modal' on click, handled globally.
- */
-
 import React from 'react';
 import clsx from 'clsx';
 import styles from './custom-SupportButton.module.css';
@@ -15,13 +6,6 @@ interface SupportButtonProps {
   mobile?: boolean;
 }
 
-/**
- * Renders the official Google Material Symbols Outlined volunteer_activism SVG icon.
- * 
- * @param {Object} props - Component properties containing optional className.
- * @param {string} [props.className] - CSS class for icon styling and transitions.
- * @returns {React.JSX.Element} Volunteer activism vector SVG element.
- */
 function VolunteerActivismIcon({ className }: { className?: string }): React.JSX.Element {
   return (
     <svg
@@ -37,13 +21,6 @@ function VolunteerActivismIcon({ className }: { className?: string }): React.JSX
   );
 }
 
-/**
- * SupportButton component.
- * Renders support navigation item in both desktop navbar and mobile sidebar layouts.
- * 
- * @param {SupportButtonProps} props - Component properties indicating desktop vs mobile view.
- * @returns {React.JSX.Element | null} Support button element or mobile menu item.
- */
 export default function SupportButton({ mobile }: SupportButtonProps): React.JSX.Element | null {
   if (mobile) {
     return null;

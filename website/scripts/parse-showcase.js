@@ -1,10 +1,6 @@
 /**
- * @file parse-showcase.js
- * @description Extracts community showcase apps and projects from markdown documentation,
- * scrapes Play Store preview icons, resolves GitHub avatars, and builds showcase data.
- * 
- * Layer: Prebuild data pipeline.
- * Boundary: Reads local markdown documentation files, fetches icon previews, and writes src/data/showcase-items.json.
+ * Prebuild data script extracting showcase apps and projects from markdown docs,
+ * scraping Play Store icons, resolving GitHub avatars, and writing showcase-items.json.
  */
 
 const fs = require('fs');
@@ -22,18 +18,9 @@ const showcaseConfig = fs.existsSync(CONFIG_FILE) ? JSON.parse(fs.readFileSync(C
 const FEATURED_SLUGS = new Set(showcaseConfig.featuredSlugs || []);
 const PROJECT_PLATFORM_OVERRIDES = showcaseConfig.platformOverrides || {};
 const CATEGORY_OVERRIDES = showcaseConfig.categoryOverrides || {};
+const ICON_OVERRIDES = showcaseConfig.iconOverrides || {};
 
-/**
- * Loads cached icon URLs from disk to prevent redundant HTTP requests across builds.
- *
- * @returns {Record<string, string>} Mapping of package/slug identifiers to cached icon URLs.
- */
-
-/**
- * Loads cached app pricing metadata from disk.
- *
- * @returns {Record<string, { isPaid: boolean; price?: string; store?: string }>} Pricing cache map.
- */
+/** Loads cached app pricing metadata from disk. */
 function loadPricingCache() {
   if (fs.existsSync(PRICING_CACHE_FILE)) {
     try {
@@ -45,22 +32,13 @@ function loadPricingCache() {
   return {};
 }
 
-/**
- * Persists the updated pricing cache to disk.
- *
- * @param {Record<string, object>} cache - Mapping of package/app IDs to pricing info.
- */
+/** Persists the updated pricing cache to disk. */
 function savePricingCache(cache) {
   fs.mkdirSync(path.dirname(PRICING_CACHE_FILE), { recursive: true });
   fs.writeFileSync(PRICING_CACHE_FILE, JSON.stringify(cache, null, 2));
 }
 
-/**
- * Fetches pricing metadata from Google Play with regional fallbacks.
- *
- * @param {string} packageId - Android package identifier.
- * @returns {Promise<{ isPaid: boolean; price?: string }>} Resolved pricing info.
- */
+/** Fetches pricing metadata from Google Play with regional fallbacks. */
 function fetchPlayStorePrice(packageId) {
   return new Promise((resolve) => {
     const regions = ['', 'GB', 'IN', 'DE', 'US'];
@@ -118,6 +96,7 @@ function fetchPlayStorePrice(packageId) {
   });
 }
 
+/** Loads cached icon URLs from disk. */
 function loadIconsCache() {
   if (fs.existsSync(ICONS_CACHE_FILE)) {
     try {
@@ -129,56 +108,55 @@ function loadIconsCache() {
   return {};
 }
 
-/**
- * Persists the updated icon URL cache to disk.
- *
- * @param {Record<string, string>} cache - Mapping of package/slug identifiers to icon URLs.
- */
+/** Persists the updated icon URL cache to disk. */
 function saveIconsCache(cache) {
   fs.mkdirSync(path.dirname(ICONS_CACHE_FILE), { recursive: true });
   fs.writeFileSync(ICONS_CACHE_FILE, JSON.stringify(cache, null, 2));
 }
 
-/**
- * Scrapes the Play Store application icon URL directly from Google Play listing markup.
- *
- * @param {string} packageId - Android application package identifier.
- * @returns {Promise<string | null>} Resolved icon URL string or null on failure.
- */
-function fetchPlayStoreIcon(packageId) {
-  return new Promise((resolve) => {
-    const url = `https://play.google.com/store/apps/details?id=${packageId}&hl=en`;
-    const req = https.get(
-      url,
-      {
+/** Normalizes a Play Store image URL to a crisp 128px icon without blur/crop params. */
+function normalizePlayStoreIconUrl(rawUrl) {
+  if (!rawUrl) return null;
+  const base = rawUrl.split('=')[0];
+  return `${base}=s128`;
+}
+
+/** Scrapes the Play Store application icon URL directly from Google Play listing markup. */
+async function fetchPlayStoreIcon(packageId) {
+  const url = `https://play.google.com/store/apps/details?id=${packageId}&hl=en`;
+  for (let attempt = 0; attempt < 2; attempt++) {
+    try {
+      const res = await fetch(url, {
         headers: {
           'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36',
           'Accept-Language': 'en-US,en;q=0.9',
         },
-      },
-      (res) => {
-        let data = '';
-        res.on('data', (chunk) => (data += chunk));
-        res.on('end', () => {
-          const match = data.match(/https:\/\/play-lh\.googleusercontent\.com\/[A-Za-z0-9_-]+/);
-          resolve(match ? match[0] : null);
-        });
+        signal: AbortSignal.timeout(5000),
+      });
+      if (!res.ok) {
+        if (res.status === 429 || res.status >= 500) continue;
+        return null;
       }
-    );
-    req.on('error', () => resolve(null));
-    req.setTimeout(5000, () => {
-      req.destroy();
-      resolve(null);
-    });
-  });
+      const data = await res.text();
+      const iconImg = data.match(/<img[^>]+alt=["']Icon image["'][^>]+src=["']([^"']+)["']/i)
+        || data.match(/<img[^>]+src=["']([^"']+)["'][^>]+alt=["']Icon image["']/i);
+      if (iconImg && iconImg[1]) {
+        return normalizePlayStoreIconUrl(iconImg[1]);
+      }
+      const ogImg = data.match(/<meta[^>]+property=["']og:image["'][^>]+content=["']([^"']+)["']/i)
+        || data.match(/<meta[^>]+content=["']([^"']+)["'][^>]+property=["']og:image["']/i);
+      if (ogImg && ogImg[1] && ogImg[1].includes('play-lh.googleusercontent.com')) {
+        return normalizePlayStoreIconUrl(ogImg[1]);
+      }
+      const fallbackMatch = data.match(/https:\/\/play-lh\.googleusercontent\.com\/(?:pcsb\/)?[A-Za-z0-9_-]+/);
+      return fallbackMatch ? normalizePlayStoreIconUrl(fallbackMatch[0]) : null;
+    } catch {
+    }
+  }
+  return null;
 }
 
-/**
- * Scrapes the primary extension icon image URL from a Chrome Web Store listing.
- *
- * @param {string} url - Chrome Web Store listing URL.
- * @returns {Promise<string | null>} Resolved icon URL string or null on failure.
- */
+/** Scrapes the primary extension icon image URL from a Chrome Web Store listing. */
 function fetchChromeWebStoreIcon(url) {
   return new Promise((resolve) => {
     const req = https.get(
@@ -213,12 +191,21 @@ function fetchChromeWebStoreIcon(url) {
   });
 }
 
+/** Returns the Google favicon service URL only when it resolves with HTTP 200. */
+async function fetchGoogleFavicon(url) {
+  try {
+    const hostname = new URL(url).hostname;
+    const faviconUrl = `https://www.google.com/s2/favicons?domain=${hostname}&sz=128`;
+    const res = await fetch(faviconUrl, { method: 'HEAD', signal: AbortSignal.timeout(3000) });
+    return res.ok ? faviconUrl : null;
+  } catch {
+    return null;
+  }
+}
+
 /**
- * Resolves the highest quality icon or logo available for a generic web page URL.
- * Scrapes Apple Touch Icon, OpenGraph preview image, and standard favicons with fallback.
- *
- * @param {string} url - Target website URL.
- * @returns {Promise<string | null>} Resolved icon URL string or null on failure.
+ * Resolves the highest quality icon or logo available for a generic web URL.
+ * Checks Apple Touch Icon, OpenGraph preview image, and favicons with Google favicon fallback.
  */
 async function fetchWebIcon(url) {
   try {
@@ -228,48 +215,39 @@ async function fetchWebIcon(url) {
       },
       signal: AbortSignal.timeout(4000),
     });
-    if (!res.ok) return null;
+    if (!res.ok) return await fetchGoogleFavicon(url);
     const html = await res.text();
 
-    const appleMatch = html.match(/<link[^>]+rel=["'](?:apple-touch-icon|apple-touch-icon-precomposed)["'][^>]+href=["']([^"']+)["']/i)
-      || html.match(/<link[^>]+href=["']([^"']+)["'][^>]+rel=["'](?:apple-touch-icon|apple-touch-icon-precomposed)["']/i);
-    if (appleMatch && appleMatch[1]) {
-      return new URL(appleMatch[1], url).href;
+    const appleMatch = html.match(/<link[^>]+rel=(["'])(?:apple-touch-icon|apple-touch-icon-precomposed)\1[^>]+href=(["'])((?:(?!\2).)+)\2/i)
+      || html.match(/<link[^>]+href=(["'])((?:(?!\1).)+)\1[^>]+rel=(["'])(?:apple-touch-icon|apple-touch-icon-precomposed)\3/i);
+    if (appleMatch) {
+      const href = appleMatch[3] || appleMatch[2];
+      if (href) return new URL(href, url).href;
     }
 
-    const ogMatch = html.match(/<meta[^>]+(?:property|name)=["'](?:og:image|twitter:image)["'][^>]+content=["']([^"']+)["']/i)
-      || html.match(/<meta[^>]+content=["']([^"']+)["'][^>]+(?:property|name)=["'](?:og:image|twitter:image)["']/i);
-    if (ogMatch && ogMatch[1]) {
-      const ogUrl = ogMatch[1].trim();
-      if (!ogUrl.includes('screenshot') && !ogUrl.endsWith('.mp4')) {
+    const ogMatch = html.match(/<meta[^>]+(?:property|name)=(["'])(?:og:image|twitter:image)\1[^>]+content=(["'])((?:(?!\2).)+)\2/i)
+      || html.match(/<meta[^>]+content=(["'])((?:(?!\1).)+)\1[^>]+(?:property|name)=(["'])(?:og:image|twitter:image)\3/i);
+    if (ogMatch) {
+      const ogUrl = (ogMatch[3] || ogMatch[2] || '').trim();
+      if (ogUrl && !ogUrl.includes('screenshot') && !ogUrl.endsWith('.mp4')) {
         return new URL(ogUrl, url).href;
       }
     }
 
-    const iconMatch = html.match(/<link[^>]+rel=["'](?:shortcut icon|icon)["'][^>]+href=["']([^"']+)["']/i)
-      || html.match(/<link[^>]+href=["']([^"']+)["'][^>]+rel=["'](?:shortcut icon|icon)["']/i);
-    if (iconMatch && iconMatch[1]) {
-      return new URL(iconMatch[1], url).href;
+    const iconMatch = html.match(/<link[^>]+rel=(["'])(?:shortcut icon|icon)\1[^>]+href=(["'])((?:(?!\2).)+)\2/i)
+      || html.match(/<link[^>]+href=(["'])((?:(?!\1).)+)\1[^>]+rel=(["'])(?:shortcut icon|icon)\3/i);
+    if (iconMatch) {
+      const href = iconMatch[3] || iconMatch[2];
+      if (href) return new URL(href, url).href;
     }
 
-    const hostname = new URL(url).hostname;
-    return `https://www.google.com/s2/favicons?domain=${hostname}&sz=128`;
+    return await fetchGoogleFavicon(url);
   } catch {
-    try {
-      const hostname = new URL(url).hostname;
-      return `https://www.google.com/s2/favicons?domain=${hostname}&sz=128`;
-    } catch {
-      return null;
-    }
+    return await fetchGoogleFavicon(url);
   }
 }
 
-/**
- * Extracts text and URL components from inline markdown link syntax `[Text](Url)`.
- *
- * @param {string} text - Raw markdown text.
- * @returns {{ text: string; url: string | null }} Extracted label and optional URL.
- */
+/** Extracts text and URL components from inline markdown link syntax [Text](Url). */
 function parseMarkdownLink(text) {
   const match = text.match(/\[(.*?)\]\((.*?)\)/);
   if (match) {
@@ -278,12 +256,7 @@ function parseMarkdownLink(text) {
   return { text: text.trim(), url: null };
 }
 
-/**
- * Strips raw markdown link syntax and boilerplate repo annotations from description text.
- *
- * @param {string} desc - Raw markdown description string.
- * @returns {string} Sanitized plain-text description.
- */
+/** Strips raw markdown link syntax and repository annotations from description text. */
 function sanitizeDescription(desc) {
   if (!desc) return '';
   let clean = desc.replace(/\[(.*?)\]\((.*?)\)/g, '$1');
@@ -292,12 +265,7 @@ function sanitizeDescription(desc) {
   return clean;
 }
 
-/**
- * Converts a text string into a URL-friendly lowercase kebab-case slug identifier.
- *
- * @param {string} text - Source title or category string.
- * @returns {string} Normalized kebab-case slug.
- */
+/** Converts a text string into a URL-friendly lowercase kebab-case slug identifier. */
 function slugify(text) {
   return (text || '')
     .toLowerCase()
@@ -305,12 +273,7 @@ function slugify(text) {
     .replace(/^-+|-+$/g, '');
 }
 
-/**
- * Splits composite developer attribution string into individual trimmed developer names.
- *
- * @param {string} [devString] - Raw developer attribution string.
- * @returns {string[]} List of individual cleaned developer names.
- */
+/** Splits composite developer attribution string into individual trimmed developer names. */
 function parseDevelopers(devString) {
   if (!devString) return [];
   return devString
@@ -319,16 +282,8 @@ function parseDevelopers(devString) {
     .filter(Boolean);
 }
 
-
 /**
  * Resolves target operating systems based on text heuristics, package links, and explicit overrides.
- *
- * @param {string} combinedText - Aggregated description, title, and section strings for heuristic matching.
- * @param {string | null} mainUrl - Primary outbound link URL.
- * @param {'apps' | 'projects'} source - Origin catalog category.
- * @param {string} slug - Unique item identifier used for explicit overrides.
- * @param {Record<string, string>} [links] - Extracted link destinations.
- * @returns {string[]} List of resolved platform identifiers (e.g. 'android', 'web', 'windows', 'ios', 'macos').
  */
 function resolvePlatformOS(combinedText, mainUrl, source, slug, links = {}) {
   if (PROJECT_PLATFORM_OVERRIDES[slug]) {
@@ -340,10 +295,11 @@ function resolvePlatformOS(combinedText, mainUrl, source, slug, links = {}) {
 
   const isAndroid = mainUrl?.includes('play.google.com') ||
                     (source === 'apps' && !mainUrl?.includes('apps.apple.com')) ||
-                    /\b(?:android|apk|play store|phone \(\d\)|cmf phone|magisk|ksu|kernelsu|xposed|lsposed)\b/i.test(text);
+                    /\b(?:android|apk|play store|phone\s*\([0-9a-z\s+]+\)|cmf phone|magisk|ksu|kernelsu|xposed|lsposed|kwgt|termux|systemui|essential space|logkit|root module|root modules)\b/i.test(text) ||
+                    text.includes('root modules');
 
   const isWindows = /\b(?:windows|rainmeter|vs\s*code|win11|win10)\b|\.exe\b/i.test(text);
-  const isLinux = /\b(?:linux|kde|arch|ubuntu|kde plasma|ruri|gnome|gtk4|sddm)\b/i.test(text);
+  const isLinux = /\b(?:linux|kde|arch|ubuntu|kde plasma|ruri|gnome|gtk4|gtk|sddm|cosmic|fedora)\b/i.test(text);
   const isMacOS = /\b(?:macos|mac os|apple silicon|alfred workflow)\b/i.test(text);
   const isIOS = mainUrl?.includes('apps.apple.com') ||
                 Boolean(links.appStore) ||
@@ -374,10 +330,6 @@ function resolvePlatformOS(combinedText, mainUrl, source, slug, links = {}) {
 /**
  * Parses markdown table entries from docs/apps.md or docs/projects.md.
  * Extracts structural hierarchy from H2 (broad category), H3 (subcategory), and H4 headings.
- *
- * @param {string} fileName - Markdown file name within the docs directory.
- * @param {'apps' | 'projects'} source - Origin collection name.
- * @returns {Array<object>} Array of parsed showcase item records with taxonomy metadata.
  */
 function parseDocFile(fileName, source) {
   const filePath = path.join(DOCS_DIR, fileName);
@@ -551,15 +503,9 @@ function parseDocFile(fileName, source) {
   return items;
 }
 
-/**
- * Builds structured two-tier category hierarchy (H2 categories and nested H3 subcategories) with counts.
- *
- * @param {Array<object>} items - Full list of parsed showcase items.
- * @returns {{ all: Array<object>; apps: Array<object>; projects: Array<object> }}
- */
+/** Builds a two-tier category hierarchy (H2 categories and nested H3 subcategories) with counts. */
 function buildDynamicCategoryHierarchy(items) {
   function getCategoriesForList(list) {
-    // Preserve discovery insertion order for broad categories
     const categoryOrder = [];
     const categoryMap = new Map();
 
@@ -623,9 +569,23 @@ function buildDynamicCategoryHierarchy(items) {
   };
 }
 
-/**
- * Main execution orchestrator parsing markdown docs, resolving icon previews, and writing JSON payload.
- */
+/** Resolves and caches a website icon URL, returning true if a new cache entry was written. */
+async function resolveCachedWebIcon(item, webUrl, iconsCache) {
+  const cacheKey = `web_${item.slug}`;
+  if (Object.hasOwn(iconsCache, cacheKey)) {
+    if (iconsCache[cacheKey]) {
+      item.iconUrl = iconsCache[cacheKey];
+    }
+    return false;
+  }
+  const fetchedIcon = await fetchWebIcon(webUrl);
+  iconsCache[cacheKey] = fetchedIcon || null;
+  if (fetchedIcon) {
+    item.iconUrl = fetchedIcon;
+  }
+  return true;
+}
+
 async function main() {
   console.log('[parse-showcase] Dynamically extracting items from docs/apps.md and docs/projects.md...');
 
@@ -637,14 +597,46 @@ async function main() {
   const pricingCache = loadPricingCache();
   let pricingFetchedCount = 0;
 
-  // Resolve Play Store icon, Chrome Web Store favicon, or GitHub avatar for items, and pricing status
-  for (const item of [...appItems, ...projectItems]) {
+  const allParsedItems = [...appItems, ...projectItems];
+
+  // Pre-validate uncached GitHub owner avatars in parallel batches so CI runs stay fast
+  const uncachedOwners = new Set();
+  for (const item of allParsedItems) {
+    const githubUrl = item.links.github;
+    if (!item.links.playStore && !item.links.appStore && githubUrl && !ICON_OVERRIDES[item.slug]) {
+      const m = githubUrl.match(/github\.com\/([a-zA-Z0-9_-]+)/);
+      if (m && m[1]) {
+        const ghKey = `gh_${m[1].toLowerCase()}`;
+        if (!Object.hasOwn(iconsCache, ghKey)) {
+          uncachedOwners.add(m[1]);
+        }
+      }
+    }
+  }
+  const ownersList = [...uncachedOwners];
+  for (let i = 0; i < ownersList.length; i += 20) {
+    await Promise.all(ownersList.slice(i, i + 20).map(async (owner) => {
+      const ghKey = `gh_${owner.toLowerCase()}`;
+      const avatarUrl = `https://github.com/${owner}.png?size=80`;
+      try {
+        const res = await fetch(avatarUrl, { method: 'HEAD', signal: AbortSignal.timeout(3000) });
+        iconsCache[ghKey] = res.ok ? avatarUrl : null;
+        iconsFetchedCount++;
+      } catch {
+        // Leave uncached on transient network failure so fallback still works
+      }
+    }));
+  }
+
+  for (const item of allParsedItems) {
     const playStoreUrl = item.links.playStore;
     const appStoreUrl = item.links.appStore;
     const githubUrl = item.links.github;
     const webUrl = item.links.website;
 
-    if (playStoreUrl) {
+    if (ICON_OVERRIDES[item.slug]) {
+      item.iconUrl = ICON_OVERRIDES[item.slug];
+    } else if (playStoreUrl) {
       const match = playStoreUrl.match(/id=([a-zA-Z0-9._]+)/);
       if (match && match[1]) {
         const pkgId = match[1];
@@ -698,19 +690,23 @@ async function main() {
       const match = githubUrl.match(/github\.com\/([a-zA-Z0-9_-]+)/);
       if (match && match[1]) {
         const owner = match[1];
-        item.iconUrl = `https://github.com/${owner}.png?size=80`;
+        const ghKey = `gh_${owner.toLowerCase()}`;
+        if (Object.hasOwn(iconsCache, ghKey)) {
+          if (iconsCache[ghKey]) {
+            item.iconUrl = iconsCache[ghKey];
+          }
+        } else {
+          item.iconUrl = `https://github.com/${owner}.png?size=80`;
+        }
       }
-    } else if (webUrl) {
-      const cacheKey = `web_${item.slug}`;
-      if (iconsCache[cacheKey]) {
-        item.iconUrl = iconsCache[cacheKey];
-      } else {
-        const fetchedIcon = await fetchWebIcon(webUrl);
-        if (fetchedIcon) {
-          iconsCache[cacheKey] = fetchedIcon;
-          item.iconUrl = fetchedIcon;
+      if (!item.iconUrl && webUrl) {
+        if (await resolveCachedWebIcon(item, webUrl, iconsCache)) {
           iconsFetchedCount++;
         }
+      }
+    } else if (webUrl) {
+      if (await resolveCachedWebIcon(item, webUrl, iconsCache)) {
+        iconsFetchedCount++;
       }
     }
   }
@@ -729,10 +725,32 @@ async function main() {
   const devCounts = new Map();
   const uniqueItemsMap = new Map();
   const uniqueItems = [];
+  const usedSlugs = new Set();
+
+  function getProjectKey(item) {
+    const url = item.links.playStore || item.links.github || item.links.appStore || item.links.website || '';
+    if (url) {
+      return `${item.source}::url::${url.toLowerCase().trim().replace(/\/+$/, '')}`;
+    }
+    return `${item.source}::name::${item.slug}::${slugify(item.developer || '')}`;
+  }
 
   for (const item of [...appItems, ...projectItems]) {
-    const key = `${item.source}-${item.slug}`;
+    const key = getProjectKey(item);
     if (!uniqueItemsMap.has(key)) {
+      let slug = item.slug;
+      if (usedSlugs.has(slug)) {
+        const devSlug = slugify(item.developer || '');
+        slug = devSlug ? `${item.slug}-${devSlug}` : `${item.slug}-2`;
+        let counter = 2;
+        while (usedSlugs.has(slug)) {
+          slug = `${item.slug}-${devSlug || 'item'}-${counter++}`;
+        }
+      }
+      usedSlugs.add(slug);
+      item.slug = slug;
+      item.id = `${item.source}-${slug}`;
+
       const explicitOverrides = CATEGORY_OVERRIDES[item.slug] || [];
       item.categoryKeys = Array.from(new Set([item.categoryKey, ...explicitOverrides]));
       item.subCategoryKeys = [item.subCategoryKey];

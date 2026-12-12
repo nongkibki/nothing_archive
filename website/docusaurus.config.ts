@@ -1,23 +1,14 @@
-/**
- * @file docusaurus.config.ts
- * @description Primary configuration file for the Docusaurus-based site. Defines
- * build metadata, plugin setups, site navigation structure, internationalization,
- * and custom parsing tools for sorting changelogs and devices.
- *
- * Layer: Global site configuration.
- * Boundary: Invoked exclusively by Docusaurus at build time.
- */
-
 import { themes as prismThemes } from 'prism-react-renderer';
 import type { Config } from '@docusaurus/types';
 import type * as Preset from '@docusaurus/preset-classic';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import * as child_process from 'node:child_process';
+import { formatMergedDeviceLabel } from './src/utils/deviceGrouping';
 
 /**
- * Maps Android version codename letters to their chronological ranks.
- * Add new letters here (e.g., D: 6 for Android 18) to explicitly define them if needed.
+ * Maps Android dessert version letters to chronological release ranks.
+ * Android 16 resets alphabetical progression back to B (Baklava) instead of W.
  */
 const androidOrder = {
   T: 1, // Android 13 (Tiramisu)
@@ -29,18 +20,15 @@ const androidOrder = {
 
 /**
  * Resolves the chronological rank of an Android codename letter.
- * Checks the explicit lookup map first, then dynamically falls back to alphabetical rank for B-Z.
- *
- * @param letter The Android version letter (e.g. 'B', 'V', 'T')
- * @returns Numerical rank representing chronological order (higher is newer)
+ * Checks the explicit lookup map first, then falls back to ASCII alphabetical order for B through Z.
  */
 function getAndroidLetterRank(letter: string): number {
   const upper = letter.toUpperCase();
   if (upper in androidOrder) {
-    // SAFETY: Key present in androidOrder object lookup
+    // SAFETY: Key checked in androidOrder map before property access
     return androidOrder[upper as keyof typeof androidOrder];
   }
-  // Dynamic fallback for B-Z (B starts at rank 4, C is 5, etc.) using ASCII char code
+  // Dynamic fallback for post-Baklava letter progression (B starts at rank 4, C is 5).
   const code = upper.charCodeAt(0);
   if (code >= 66 && code <= 90) { // 'B' (66) through 'Z' (90)
     return code - 66 + 4;
@@ -49,11 +37,7 @@ function getAndroidLetterRank(letter: string): number {
 }
 
 /**
- * Compares two software version strings.
- *
- * @param vAStr First version string (e.g. '1.0.1')
- * @param vBStr Second version string (e.g. '1.0.2')
- * @returns Negative if vAStr > vBStr, positive if vBStr > vAStr, or 0 if equal.
+ * Compares two dot-delimited software version strings in descending order (higher version first).
  */
 function compareVersions(vAStr: string, vBStr: string): number {
   const partsA = vAStr.split('.');
@@ -77,12 +61,9 @@ function compareVersions(vAStr: string, vBStr: string): number {
 }
 
 /**
- * Sorts Docusaurus changelog documentation pages.
- * Orders them chronologically by Android letter rank, version string, date, and timestamp.
- *
- * @param idA First changelog file identifier path
- * @param idB Second changelog file identifier path
- * @returns Comparison value for sorting
+ * Sorts changelog pages descending by Android letter rank, version, date, and timestamp.
+ * Matches Nothing OS build tag pattern: [Codename]-[AndroidLetter][Version]-[YYMMDD]-[HHMM]
+ * Example: Pacman-U2.6-240828-1925
  */
 function compareChangelogs(idA: string, idB: string): number {
   const nameA = (idA.split('/').pop() || '').replace(/\.mdx?$/i, '');
@@ -120,10 +101,7 @@ function compareChangelogs(idA: string, idB: string): number {
 }
 
 /**
- * Resolves the numeric ranking score of a device name suffix variant.
- *
- * @param name Device display name
- * @returns Numeric variant rank (lower number represents higher priority)
+ * Priority rank for device model suffixes (Pro Plus > Pro > Plus > Base).
  */
 function getVariantRank(name: string): number {
   const lower = name.toLowerCase();
@@ -241,21 +219,7 @@ function groupAndSortChangelogSidebar(items: any[]): any[] {
     let brand = 'Nothing';
 
     if (matchingDevices.length > 1) {
-      const cleanNames = matchingDevices.map((d: any) => d.name.match(/^(.*)\s\([^(]+\)$/)?.at(1) ?? "");
-      cleanNames.sort();
-      const joinedNames = cleanNames.join(' / ').replace(/\/ Phone \(/g, '/ (');
-      
-      const cleanCodenames = matchingDevices.map((d: any) => {
-        const parts = d.name.match(/\(([^)]+)\)$/);
-        return parts ? parts[1] : d.codename;
-      });
-      cleanCodenames.sort();
-      let joinedCodenames = cleanCodenames.join(' / ');
-      if (cleanCodenames.includes('Asteroids') && cleanCodenames.includes('AsteroidsPro')) {
-        joinedCodenames = 'Asteroids(Pro)';
-      }
-      
-      label = `${joinedNames} (${joinedCodenames})`;
+      label = formatMergedDeviceLabel(matchingDevices);
       series = matchingDevices[0].series;
       brand = matchingDevices[0].brand;
     } else if (dev) {
@@ -337,7 +301,6 @@ function groupAndSortChangelogSidebar(items: any[]): any[] {
 
   return newSubItems;
 }
-
 
 const siteUrl = process.env.SITE_URL || (process.env.GITHUB_ACTIONS === 'true' ? 'https://nothingarchive.tech' : 'http://localhost:3000');
 const baseUrl = process.env.BASE_URL || '/';
@@ -426,7 +389,7 @@ const config: Config = {
         } catch {
           // Subprocess execution fails gracefully in environments lacking git history
         }
-        
+
         if (fs.existsSync(changelogsDir)) {
           const folders = fs.readdirSync(changelogsDir);
           for (const folder of folders) {
@@ -458,7 +421,7 @@ const config: Config = {
                   publishedAt,
                 });
               }
-              
+
               if (files.length > 0) {
                 files.sort((a, b) => {
                   const nameA = a.replace(/\.md$/, '');
@@ -475,7 +438,7 @@ const config: Config = {
                   }
                   return nameB.localeCompare(nameA);
                 });
-                
+
                 const latestFile = files[0].replace(/\.md$/, '');
                 const latestPath = `/docs/changelogs/${folder}/${latestFile}`;
                 latestLinks[folder] = latestPath;
@@ -484,7 +447,7 @@ const config: Config = {
                 const mappedCodenames = devicesMetadata
                   .filter((d: any) => d.folder && d.folder.toLowerCase() === folder.toLowerCase() && d.codename.toLowerCase() !== folder.toLowerCase())
                   .map((d: any) => d.codename.toLowerCase());
-                
+
                 for (const codename of mappedCodenames) {
                   latestLinks[codename] = latestPath;
                 }
@@ -527,7 +490,7 @@ const config: Config = {
 
         // Sort changelogs chronologically descending by commit date
         changelogs.sort((a, b) => new Date(b.publishedAt).getTime() - new Date(a.publishedAt).getTime());
-        
+
         setGlobalData({ latestLinks, changelogLinks, changelogs });
       }
     }),
@@ -592,15 +555,17 @@ const config: Config = {
           filename: 'sitemap.xml',
           async createSitemapItems({ defaultCreateSitemapItems, ...params }) {
             const items = await defaultCreateSitemapItems(params);
-            return items.map((item) => {
-              if (item.url.includes('/docs/firmware')) {
-                return { ...item, changefreq: 'daily' as const, priority: 0.8 };
-              }
-              if (item.url.includes('/docs/intro') || item.url.endsWith(baseUrl)) {
-                return { ...item, priority: 0.9 };
-              }
-              return item;
-            });
+            return items
+              .filter((item) => !/\/docs\/changelogs\/[^/]+\/?$/.test(new URL(item.url).pathname))
+              .map((item) => {
+                if (item.url.includes('/docs/firmware')) {
+                  return { ...item, changefreq: 'daily' as const, priority: 0.8 };
+                }
+                if (item.url.includes('/docs/intro') || item.url.endsWith(baseUrl)) {
+                  return { ...item, priority: 0.9 };
+                }
+                return item;
+              });
           },
         }
       } satisfies Preset.Options,
@@ -635,7 +600,7 @@ const config: Config = {
       tagName: 'meta',
       attributes: {
         name: 'robots',
-        content: 'noai, noimageai',
+        content: 'noai, noimageai, max-snippet:160',
       },
     },
     {
@@ -647,33 +612,17 @@ const config: Config = {
     },
     {
       tagName: 'script',
+      attributes: {},
+      innerHTML: 'window.process = window.process || { env: {} };',
+    },
+    {
+      tagName: 'script',
       attributes: {
         type: 'application/ld+json',
       },
       innerHTML: websiteSchema,
     },
-    {
-      tagName: 'link',
-      attributes: {
-        rel: 'preconnect',
-        href: 'https://fonts.googleapis.com',
-      },
-    },
-    {
-      tagName: 'link',
-      attributes: {
-        rel: 'preconnect',
-        href: 'https://fonts.gstatic.com',
-        crossorigin: 'anonymous',
-      },
-    },
-    {
-      tagName: 'link',
-      attributes: {
-        rel: 'stylesheet',
-        href: 'https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:opsz,wght,FILL,GRAD@24,400,0,0&display=swap',
-      },
-    },
+
     {
       tagName: 'link',
       attributes: {
@@ -739,16 +688,6 @@ const config: Config = {
         as: 'font',
         type: 'font/woff2',
         href: `${baseUrl}fonts/GeistMono-Variable.woff2`,
-        crossorigin: 'anonymous',
-      },
-    },
-    {
-      tagName: 'link',
-      attributes: {
-        rel: 'preload',
-        as: 'font',
-        type: 'font/woff2',
-        href: `${baseUrl}fonts/InterVariable.woff2`,
         crossorigin: 'anonymous',
       },
     },
@@ -833,7 +772,20 @@ const config: Config = {
         }
       `,
     },
-    // Preload critical headline font to eliminate FCP/LCP render delay
+    // Preload responsive hero logo to eliminate LCP discovery lag across device DPRs.
+    {
+      tagName: 'link',
+      attributes: {
+        rel: 'preload',
+        as: 'image',
+        type: 'image/webp',
+        href: `${baseUrl}img/brand/logo-dark-hero-256.webp`,
+        imagesrcset: `${baseUrl}img/brand/logo-dark-hero-256.webp 256w, ${baseUrl}img/brand/logo-dark-hero-384.webp 384w, ${baseUrl}img/brand/logo-dark-hero.webp 512w`,
+        imagesizes: '(max-width: 576px) 146px, (max-width: 996px) 164px, 184px',
+        fetchpriority: 'high',
+      },
+    },
+    // Preload critical headline font to eliminate FCP/LCP render delay.
     {
       tagName: 'link',
       attributes: {
@@ -843,37 +795,6 @@ const config: Config = {
         type: 'font/woff2',
         crossorigin: 'anonymous',
       },
-    },
-    // Preconnect directives for external font domains to reduce latency
-    {
-      tagName: 'link',
-      attributes: {
-        rel: 'preconnect',
-        href: 'https://fonts.googleapis.com',
-      },
-    },
-    {
-      tagName: 'link',
-      attributes: {
-        rel: 'preconnect',
-        href: 'https://fonts.gstatic.com',
-        crossorigin: 'anonymous',
-      },
-    },
-    // Non-render-blocking font stylesheet loading for JetBrains Mono
-    {
-      tagName: 'link',
-      attributes: {
-        rel: 'preload',
-        as: 'style',
-        href: 'https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600;700&display=swap',
-        onload: "this.onload=null;this.rel='stylesheet'",
-      },
-    },
-    {
-      tagName: 'noscript',
-      attributes: {},
-      innerHTML: `<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600;700&display=swap">`,
     },
   ],
 
@@ -936,6 +857,13 @@ const config: Config = {
           position: 'right',
         },
         {
+          href: 'https://github.com/spike0en/nothing_archive',
+          position: 'right',
+          className: 'header-github-link',
+          'aria-label': 'GitHub repository',
+          title: 'GitHub',
+        },
+        {
           type: 'custom-PwaInstallButton',
           position: 'right',
         },
@@ -956,7 +884,7 @@ const config: Config = {
     footer: {
       style: 'dark',
       links: [],
-      copyright: `<div class="footer-custom"><div class="footer-links"><a href="${baseUrl}docs/contributing">Contributing</a><span class="separator">•</span><a href="${baseUrl}docs/licensing">License</a><span class="separator">•</span><a href="${baseUrl}docs/acknowledgements">Credits</a></div><div class="footer-info"><span>© 2026 NOTHING ARCHIVE</span><span class="info-dot">•</span><span>A community initiative led by <a href="https://github.com/spike0en" target="_blank" rel="noopener noreferrer" class="credit-link">Spike</a></span></div><div class="footer-disclaimer">Not affiliated with Nothing Technology Limited</div></div>`,
+      copyright: `<div class="footer-custom"><div class="footer-links"><a href="${baseUrl}docs/contributing">Contributing</a><span class="separator">•</span><a href="${baseUrl}docs/licensing">License</a><span class="separator">•</span><a href="${baseUrl}docs/acknowledgements">Credits</a><span class="separator">•</span><a href="#shortcuts" class="footer-shortcut-trigger" role="button">Shortcuts</a></div><div class="footer-info"><span>© 2026 NOTHING ARCHIVE</span></div><div class="footer-disclaimer">Not affiliated with Nothing Technology Limited</div></div>`,
     },
     prism: {
       theme: prismThemes.github,

@@ -1,11 +1,3 @@
-/**
- * @file custom-CursorToggle.tsx
- * @description Custom Navbar button that toggles the site-wide Magnetic Target Cursor Ring.
- * 
- * Layer: Navigation theme components.
- * Boundary: Controls localStorage preference and dispatches global custom events.
- */
-
 import React, { useEffect, useState } from 'react';
 import clsx from 'clsx';
 import styles from './custom-CursorToggle.module.css';
@@ -14,13 +6,6 @@ interface CursorToggleProps {
   mobile?: boolean;
 }
 
-/**
- * CursorToggle component.
- * Renders a navigation button to toggle the global magnetic cursor ring preference.
- * Disabled by default; persists setting in localStorage and broadcasts custom events.
- * 
- * @returns {React.JSX.Element | null} Target cursor toggle button element.
- */
 export default function CursorToggle({ mobile }: CursorToggleProps): React.JSX.Element | null {
   const [enabled, setEnabled] = useState<boolean>(false);
   const [mounted, setMounted] = useState(false);
@@ -46,9 +31,6 @@ export default function CursorToggle({ mobile }: CursorToggleProps): React.JSX.E
     return null;
   }
 
-  /**
-   * Toggles cursor active state, updates localStorage, and dispatches global event.
-   */
   const handleToggle = () => {
     const nextState = !enabled;
     setEnabled(nextState);

@@ -1,31 +1,28 @@
-/**
- * @file Root.tsx
- * @description Top-level theme wrapper component that injects global modals, PWA providers, 
- * scroll progress rings, and keyboard shortcut event listeners across all routes.
- * 
- * Layer: Theme root wrappers.
- * Boundary: Mounts SupportModal, PwaProvider, and global event listeners.
- */
-
 import React, { useEffect, useState, useRef } from 'react';
+import { useLocation } from '@docusaurus/router';
 import CopyButtonSetup from '../components/CopyButton';
 import { PwaProvider } from '../components/PwaContext';
 import SupportModal from '../components/SupportModal';
 import SupportNudge from '../components/SupportNudge';
 import MagneticCursorRing from '../components/MagneticCursorRing';
+import { FaTimes } from 'react-icons/fa';
+import { FaKeyboard } from 'react-icons/fa6';
+import devicesData from '../data/devices-metadata.json';
+import { getDeviceHashAliases } from '../utils/deviceGrouping';
 
 import PwaReloadPopup from './PwaReloadPopup';
+
+const FIRMWARE_HASH_ALIASES = getDeviceHashAliases(devicesData);
 
 interface RootProps {
   children: React.ReactNode;
 }
 
-/**
- * Root component wrapping the entire Docusaurus application.
- */
 export default function Root({ children }: RootProps): React.JSX.Element {
-  // Synchronously migrate existing users to "System" theme by default on client-side
-  if (globalThis.window !== undefined) {
+  const location = useLocation();
+
+  // Migrate existing users to "System" theme by default on client-side after mount
+  useEffect(() => {
     try {
       const MIGRATE_KEY = 'nothing_archive_theme_migrated_v1';
       if (!localStorage.getItem(MIGRATE_KEY)) {
@@ -38,7 +35,7 @@ export default function Root({ children }: RootProps): React.JSX.Element {
     } catch (e) {
       console.warn('Theme migration failed:', e);
     }
-  }
+  }, []);
 
   const [showShortcuts, setShowShortcuts] = useState(false);
   const [showSupport, setShowSupport] = useState(false);
@@ -51,11 +48,10 @@ export default function Root({ children }: RootProps): React.JSX.Element {
     if (showShortcuts) {
       // SAFETY: Active DOM element focus casting
       previousActiveElement.current = document.activeElement as HTMLElement;
-      // Focus the close button or first focusable element in the modal
       // SAFETY: Modal close button query selector casting
       const closeBtn = modalRef.current?.querySelector('.shortcut-modal-close') as HTMLElement;
       if (closeBtn) {
-        // Wait a tick for rendering transition
+        // 50ms delay accommodates the CSS transition before claiming focus.
         setTimeout(() => closeBtn.focus(), 50);
       }
     } else {
@@ -93,12 +89,13 @@ export default function Root({ children }: RootProps): React.JSX.Element {
     }
   };
 
-  // Support modal & PWA reload test trigger listeners (hash and custom event)
+  // Support modal, PWA reload triggers, and hash-based details accordion expansion
   useEffect(() => {
     if (globalThis.window === undefined) return;
 
     const checkHash = () => {
-      if (window.location.hash === '#support' || window.location.hash === '#donate') {
+      const currentHash = location.hash || window.location.hash;
+      if (currentHash === '#support' || currentHash === '#donate') {
         setShowSupport(true);
         // Clear hash to allow re-triggering later without polluting navigation history
         try {
@@ -106,26 +103,109 @@ export default function Root({ children }: RootProps): React.JSX.Element {
         } catch (e) {
           console.warn('Failed to clear hash:', e);
         }
-      } else if (window.location.hash === '#pwa-reload' || window.location.hash === '#pwa-test' || window.location.hash === '#stack-test' || window.location.search.includes('pwa-test=true')) {
+      } else if (currentHash === '#shortcuts' || currentHash === '#keyboard-shortcuts') {
+        setShowShortcuts(true);
+        try {
+          history.replaceState(null, '', window.location.pathname + window.location.search);
+        } catch (e) {
+          console.warn('Failed to clear hash:', e);
+        }
+      } else if (
+        currentHash === '#pwa-reload' ||
+        currentHash === '#pwa-test' ||
+        currentHash === '#stack-test' ||
+        window.location.search.includes('pwa-test=true')
+      ) {
         setShowPwaTest(true);
+      } else if (currentHash && currentHash.length > 1) {
+        try {
+          const rawId = decodeURIComponent(currentHash.slice(1));
+          const id = FIRMWARE_HASH_ALIASES.get(rawId.toLowerCase()) ?? rawId;
+          const target = document.getElementById(id);
+          if (target) {
+            // SAFETY: target.tagName check confirms HTMLDetailsElement instance
+            const details = target.tagName === 'DETAILS' ? (target as HTMLDetailsElement) : target.closest('details');
+            if (details) {
+              const summary = details.querySelector('summary');
+              const isClosed = !details.open || details.getAttribute('data-collapsed') === 'true';
+
+              // If closed, trigger summary click to activate Docusaurus's React state and expand collapsible content
+              if (isClosed && summary) {
+                summary.click();
+              } else if (!details.open) {
+                details.open = true;
+              }
+
+              // Ensure inline styles on collapsible wrapper allow visibility
+              const collapsible = details.querySelector('[class*="collapsibleContent"]')?.parentElement;
+              if (collapsible) {
+                collapsible.style.display = 'block';
+                collapsible.style.height = 'auto';
+                collapsible.style.overflow = 'visible';
+              }
+              details.setAttribute('data-collapsed', 'false');
+              details.open = true;
+
+              // Smoothly scroll to the target with navbar offset
+              const scrollToElement = () => {
+                const navbar = document.querySelector('.navbar');
+                const navbarHeight = navbar ? navbar.getBoundingClientRect().height : 60;
+                const rect = details.getBoundingClientRect();
+                const targetTop = rect.top + window.scrollY;
+                // Offset by navbar height + 20px padding so the summary header is completely visible with breathing room
+                const offsetPosition = Math.max(0, targetTop - navbarHeight - 20);
+
+                window.scrollTo({
+                  top: offsetPosition,
+                  behavior: 'smooth',
+                });
+              };
+
+              // Schedule scroll after accordion layout shifts
+              setTimeout(scrollToElement, 100);
+            }
+          }
+        } catch {
+          // Ignore invalid URI component in hash
+        }
       }
     };
 
-    // Initial check
+    // Run checks at intervals to handle initial hydration and DOM mount transitions
     checkHash();
+    const timer1 = setTimeout(checkHash, 100);
+    const timer2 = setTimeout(checkHash, 300);
 
     window.addEventListener('hashchange', checkHash);
 
     const handleOpenSupport = () => {
       setShowSupport(true);
     };
+    const handleOpenShortcuts = () => {
+      setShowShortcuts(true);
+    };
+    const handleDocumentClick = (e: MouseEvent) => {
+      // SAFETY: Event target checked as Element for DOM hierarchy traversal.
+      const target = (e.target as HTMLElement)?.closest('a[href*="#shortcuts"], a[href*="#keyboard-shortcuts"]');
+      if (target) {
+        e.preventDefault();
+        setShowShortcuts(true);
+      }
+    };
+
     window.addEventListener('open-support-modal', handleOpenSupport);
+    window.addEventListener('open-shortcuts-modal', handleOpenShortcuts);
+    document.addEventListener('click', handleDocumentClick);
 
     return () => {
+      clearTimeout(timer1);
+      clearTimeout(timer2);
       window.removeEventListener('hashchange', checkHash);
       window.removeEventListener('open-support-modal', handleOpenSupport);
+      window.removeEventListener('open-shortcuts-modal', handleOpenShortcuts);
+      document.removeEventListener('click', handleDocumentClick);
     };
-  }, []);
+  }, [location.pathname, location.hash]);
 
   // Keyboard shortcut map event listener
   useEffect(() => {
@@ -153,7 +233,7 @@ export default function Root({ children }: RootProps): React.JSX.Element {
     return () => window.removeEventListener('keydown', handleKeyDown);
   }, []);
 
-  // Appends canonical source attribution metadata to copied text snippets (>60 chars) to maintain project credit
+  // Appends canonical source attribution to copied text snippets exceeding 60 characters.
   useEffect(() => {
     if (globalThis.window === undefined) return;
 
@@ -163,6 +243,12 @@ export default function Root({ children }: RootProps): React.JSX.Element {
 
       const activeEl = document.activeElement;
       if (activeEl && (activeEl.tagName === 'INPUT' || activeEl.tagName === 'TEXTAREA' || activeEl.hasAttribute('contenteditable'))) return;
+
+      const anchorNode = selection.anchorNode;
+      const anchorEl = anchorNode instanceof Element ? anchorNode : anchorNode?.parentElement;
+      const focusNode = selection.focusNode;
+      const focusEl = focusNode instanceof Element ? focusNode : focusNode?.parentElement;
+      if (anchorEl?.closest('pre, code, table') || focusEl?.closest('pre, code, table')) return;
 
       const copiedText = selection.toString();
       const attribution = `\n\n— Source: Nothing Archive (${window.location.href})`;
@@ -246,11 +332,16 @@ export default function Root({ children }: RootProps): React.JSX.Element {
       });
     };
 
-    // Retry injection: button appears only after Docusaurus mounts
+    // Retry injection with a bounded count; button appears after Docusaurus mounts
+    let retryTimer: ReturnType<typeof setTimeout> | null = null;
+    let retries = 0;
+    const MAX_RETRIES = 10;
+
     const tryInject = () => {
       injectSVG();
-      if (!document.querySelector('.scroll-ring-svg')) {
-        setTimeout(tryInject, 200);
+      if (!document.querySelector('.scroll-ring-svg') && retries < MAX_RETRIES) {
+        retries += 1;
+        retryTimer = setTimeout(tryInject, 200);
       }
     };
     tryInject();
@@ -261,14 +352,13 @@ export default function Root({ children }: RootProps): React.JSX.Element {
     return () => {
       window.removeEventListener('scroll', handleScroll);
       if (animFrame) window.cancelAnimationFrame(animFrame);
+      if (retryTimer) clearTimeout(retryTimer);
       svg.remove();
     };
   }, []);
 
   return (
     <PwaProvider>
-      <span id="support" style={{ display: 'none' }} />
-      <span id="donate" style={{ display: 'none' }} />
       {children}
       <CopyButtonSetup />
       <SupportModal isOpen={showSupport} onClose={() => setShowSupport(false)} />
@@ -289,14 +379,18 @@ export default function Root({ children }: RootProps): React.JSX.Element {
         >
           <div className="shortcut-modal" onClick={e => e.stopPropagation()}>
             <div className="shortcut-modal-header">
-              <span className="shortcut-modal-dot" />
-              <span id="shortcut-title">KEYBOARD SHORTCUTS</span>
+              <div className="shortcut-modal-title-group">
+                <span className="shortcut-modal-icon" aria-hidden="true">
+                  <FaKeyboard size={14} />
+                </span>
+                <span id="shortcut-title" className="shortcut-modal-title">KEYBOARD SHORTCUTS</span>
+              </div>
               <button
                 className="shortcut-modal-close"
                 onClick={() => setShowShortcuts(false)}
                 aria-label="Close"
               >
-                &times;
+                <FaTimes size={14} aria-hidden="true" />
               </button>
             </div>
             <div className="shortcut-modal-body">
@@ -311,7 +405,13 @@ export default function Root({ children }: RootProps): React.JSX.Element {
                   <tr>
                     <td>Search Documentation</td>
                     <td>
-                      <kbd>Ctrl</kbd> + <kbd>K</kbd> / <kbd>⌘</kbd> + <kbd>K</kbd>
+                      <kbd>Ctrl</kbd> + <kbd>K</kbd> / <kbd>⌘</kbd> + <kbd>K</kbd> / <kbd>/</kbd>
+                    </td>
+                  </tr>
+                  <tr>
+                    <td>Showcase Search</td>
+                    <td>
+                      <kbd>/</kbd>
                     </td>
                   </tr>
                   <tr>

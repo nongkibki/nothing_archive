@@ -1,14 +1,7 @@
-/**
- * @file AnnouncementBanner.tsx
- * @description Header announcement banner notifying users of recent Nothing OS release updates.
- *
- * Layer: Home and global theme components.
- * Boundary: Consumes changelogs plugin global data and persistent client-side dismissal state.
- */
-
 import React, { useState, useEffect } from 'react';
 import Link from '@docusaurus/Link';
 import { usePluginData } from '@docusaurus/useGlobalData';
+import { FaTimes } from 'react-icons/fa';
 import clsx from 'clsx';
 import styles from './AnnouncementBanner.module.css';
 
@@ -40,7 +33,6 @@ function parseDismissedTags(key: string): string[] {
 }
 
 /**
- * Header announcement banner component.
  * Evaluates changelog commit recency against a 7-day threshold and presents an animated rotating ticker for multiple releases.
  */
 export default function AnnouncementBanner(): React.JSX.Element | null {
@@ -57,7 +49,7 @@ export default function AnnouncementBanner(): React.JSX.Element | null {
   useEffect(() => {
     if (!allChangelogs || allChangelogs.length === 0) return;
 
-    // Filter changelog records created/committed within the last 7 calendar days
+    // Restrict announcements to builds released within the last 7 calendar days.
     const sevenDaysAgo = Date.now() - 7 * 24 * 60 * 60 * 1000;
     const recentReleases = allChangelogs.filter((entry) => {
       const pubTime = new Date(entry.publishedAt).getTime();
@@ -71,7 +63,7 @@ export default function AnnouncementBanner(): React.JSX.Element | null {
 
     if (nonDismissed.length > 0) {
       setReleases(nonDismissed);
-      // Introduce a 3-second delay before showing the banner to let the page load
+      // 3-second delay prevents layout shifts and lets above-the-fold content settle first.
       const timer = setTimeout(() => {
         setIsDismissed(false);
       }, 3000);
@@ -81,7 +73,7 @@ export default function AnnouncementBanner(): React.JSX.Element | null {
     }
   }, [allChangelogs]);
 
-  // Rotates through multiple releases on a 6.5-second interval when not hovered
+  // 6.5-second rotation provides sufficient reading time per release before cycling.
   useEffect(() => {
     if (releases.length <= 1 || isPaused || isDismissed) return;
 
@@ -100,11 +92,12 @@ export default function AnnouncementBanner(): React.JSX.Element | null {
       const newlyDismissed = releases.map((r) => r.tagName);
       const merged = Array.from(new Set([...previouslyDismissed, ...newlyDismissed]));
       localStorage.setItem(DISMISS_KEY, JSON.stringify(merged));
-      
+
       setIsDismissing(true);
+      // 400ms matches the CSS exit transition duration.
       setTimeout(() => {
         setIsDismissed(true);
-      }, 400); // match animation duration (400ms)
+      }, 400);
     }
   };
 
@@ -114,6 +107,13 @@ export default function AnnouncementBanner(): React.JSX.Element | null {
 
   const currentRelease = releases[currentIndex] || releases[0];
 
+  const handleTouchEndOrCancel = (e: React.TouchEvent) => {
+    setIsPaused(false);
+    if (e.target instanceof HTMLElement) {
+      e.target.blur();
+    }
+  };
+
   return (
     <div
       className={clsx(styles.banner, isDismissing && styles.bannerDismissing)}
@@ -122,18 +122,8 @@ export default function AnnouncementBanner(): React.JSX.Element | null {
       onFocus={() => setIsPaused(true)}
       onBlur={() => setIsPaused(false)}
       onTouchStart={() => setIsPaused(true)}
-      onTouchEnd={(e) => {
-        setIsPaused(false);
-        if (e.target instanceof HTMLElement) {
-          e.target.blur();
-        }
-      }}
-      onTouchCancel={(e) => {
-        setIsPaused(false);
-        if (e.target instanceof HTMLElement) {
-          e.target.blur();
-        }
-      }}
+      onTouchEnd={handleTouchEndOrCancel}
+      onTouchCancel={handleTouchEndOrCancel}
     >
       <div className={styles.container}>
         <Link
@@ -145,8 +135,8 @@ export default function AnnouncementBanner(): React.JSX.Element | null {
           <span key={currentRelease.tagName} className={styles.message}>
             <span className={styles.buildName}>{currentRelease.tagName}</span>
             <span className={styles.actionText}>
-              <span className={styles.actionFull}> is now available!</span>
-              <span className={styles.actionShort}> is live!</span>
+              <span className={styles.actionFull}> available for download</span>
+              <span className={styles.actionShort}> available</span>
             </span>
           </span>
           {releases.length > 1 && (
@@ -161,7 +151,7 @@ export default function AnnouncementBanner(): React.JSX.Element | null {
           aria-label="Dismiss announcement"
           title="Dismiss"
         >
-          &times;
+          <FaTimes size={10} aria-hidden="true" />
         </button>
       </div>
     </div>

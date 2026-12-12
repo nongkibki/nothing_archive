@@ -1,29 +1,16 @@
-/**
- * @file PwaReloadPopup/index.tsx
- * @description Swizzled PWA reload notification component for site version updates.
- * 
- * Layer: Navigation / PWA theme components.
- * Boundary: Swizzles @theme/PwaReloadPopup invoked by @docusaurus/plugin-pwa.
- */
-
 import React, { type ReactNode, useState, useRef } from 'react';
 import clsx from 'clsx';
 import Translate from '@docusaurus/Translate';
 import type { Props } from '@theme/PwaReloadPopup';
+import { FaTimes } from 'react-icons/fa';
 import styles from './styles.module.css';
 
-/**
- * Renders vector SVG rotating update arrows icon.
- * 
- * @param {Object} props - Component properties containing optional className.
- * @returns {React.JSX.Element} Update arrows vector SVG element.
- */
 function UpdateArrowsIcon({ className }: { className?: string }): React.JSX.Element {
   return (
     <svg
       xmlns="http://www.w3.org/2000/svg"
-      width="16"
-      height="16"
+      width="15"
+      height="15"
       viewBox="0 0 24 24"
       fill="none"
       stroke="currentColor"
@@ -39,12 +26,6 @@ function UpdateArrowsIcon({ className }: { className?: string }): React.JSX.Elem
   );
 }
 
-/**
- * Renders vector SVG refresh icon for CTA button.
- * 
- * @param {Object} props - Component properties containing optional className.
- * @returns {React.JSX.Element} Refresh vector SVG element.
- */
 function RefreshIcon({ className }: { className?: string }): React.JSX.Element {
   return (
     <svg
@@ -60,34 +41,6 @@ function RefreshIcon({ className }: { className?: string }): React.JSX.Element {
   );
 }
 
-/**
- * Renders vector SVG close icon for dismissal button.
- * 
- * @param {Object} props - Component properties containing optional className.
- * @returns {React.JSX.Element} Close vector SVG element.
- */
-function CloseIcon({ className }: { className?: string }): React.JSX.Element {
-  return (
-    <svg
-      xmlns="http://www.w3.org/2000/svg"
-      height="12"
-      width="12"
-      viewBox="0 -960 960 960"
-      fill="currentColor"
-      className={className}
-    >
-      <path d="m256-200-56-56 224-224-224-224 56-56 224 224 224-224 56 56-224 224 224 224-56 56-224-224-224 224Z" />
-    </svg>
-  );
-}
-
-/**
- * PwaReloadPopup component.
- * Toast notification prompting users to reload when a new PWA service worker version is registered.
- * 
- * @param {Props} props - Component properties containing onReload callback.
- * @returns {ReactNode} Floating notification toast element or null if hidden.
- */
 export default function PwaReloadPopup({ onReload }: Props): ReactNode {
   const [isVisible, setIsVisible] = useState(true);
   const [exiting, setExiting] = useState(false);
@@ -160,7 +113,6 @@ export default function PwaReloadPopup({ onReload }: Props): ReactNode {
     setDragX(diff);
   };
 
-  /** Evaluates swipe distance against 75px threshold on pointer release. */
   const handlePointerUp = (e: React.PointerEvent<HTMLDivElement>) => {
     if (dragStartXRef.current === null) return;
     try {
@@ -168,10 +120,11 @@ export default function PwaReloadPopup({ onReload }: Props): ReactNode {
         e.currentTarget.releasePointerCapture(e.pointerId);
       }
     } catch {
-      // Degrade gracefully
+      // Degrade gracefully if pointer capture release fails
     }
 
     const finalDrag = dragXRef.current;
+    // 75px threshold requires deliberate swipe gesture to prevent accidental dismissal.
     if (Math.abs(finalDrag) > 75) {
       handleDismiss();
     } else {
@@ -181,14 +134,12 @@ export default function PwaReloadPopup({ onReload }: Props): ReactNode {
     dragXRef.current = 0;
   };
 
-  /** Resets drag position when pointer gesture is canceled. */
   const handlePointerCancel = () => {
     setDragX(0);
     dragStartXRef.current = null;
     dragXRef.current = 0;
   };
 
-  /** Dismisses the popup for the current browsing session (Close 'X' / Swipe) */
   const handleDismiss = (e?: React.MouseEvent) => {
     if (e) {
       e.stopPropagation();
@@ -199,10 +150,10 @@ export default function PwaReloadPopup({ onReload }: Props): ReactNode {
       // Storage access blocked or restricted
     }
     setExiting(true);
+    // 350ms duration matches the slide-out CSS exit animation.
     setTimeout(() => setIsVisible(false), 350);
   };
 
-  /** Triggers Service Worker update and page reload ('Refresh Page' button) */
   const handleReload = (e?: React.MouseEvent) => {
     if (e) {
       e.stopPropagation();
@@ -308,7 +259,7 @@ export default function PwaReloadPopup({ onReload }: Props): ReactNode {
             onClick={handleDismiss}
             aria-label="Dismiss update notification"
           >
-            <CloseIcon />
+            <FaTimes size={12} />
           </button>
         </div>
 

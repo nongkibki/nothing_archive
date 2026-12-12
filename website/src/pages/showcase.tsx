@@ -30,6 +30,7 @@ import {
 import clsx from 'clsx';
 import ShowcaseCard from '../components/ShowcaseCard';
 import ShowcaseSidebar from '../components/ShowcaseSidebar';
+import { LuPanelLeft } from 'react-icons/lu';
 import ShowcaseFilterDrawer from '../components/ShowcaseFilterDrawer';
 import {
   ALL_SHOWCASE_ITEMS,
@@ -38,13 +39,16 @@ import {
   PLATFORM_FILTERS,
   shuffleItems,
   parseDevelopers,
+  isOpenSourceItem,
   type SourceFilter,
   type PlatformFilter,
+  type DistributionFilter,
   type PricingFilter,
   type SortMode,
   type ShowcaseItem,
   type SubCategoryOption,
 } from '../data/showcase-data';
+import { useClickOutside } from '../utils/useClickOutside';
 import styles from './showcase.module.css';
 
 // Batch pagination size cleanly divisible by 1, 2, 3, and 4 column grid layouts
@@ -70,17 +74,13 @@ interface ShowcaseUrlState {
   category: string;
   subCategory: string;
   platform: PlatformFilter;
+  distribution: DistributionFilter;
   developer: string | null;
   search: string;
   sort: SortMode;
 }
 
-/**
- * Validates whether a raw string represents a supported platform filter identifier.
- *
- * @param {string | null} value - Raw query string parameter.
- * @returns {value is PlatformFilter} True if valid platform filter.
- */
+/** Validates whether a raw query parameter matches a supported platform filter. */
 function isPlatformFilter(value: string | null): value is PlatformFilter {
   return (
     value === 'all' ||
@@ -93,12 +93,7 @@ function isPlatformFilter(value: string | null): value is PlatformFilter {
   );
 }
 
-/**
- * Validates whether a raw string represents a supported catalog sort mode.
- *
- * @param {string | null} value - Raw query string parameter.
- * @returns {value is SortMode} True if valid sort mode.
- */
+/** Validates whether a raw query parameter matches a supported catalog sort mode. */
 function isSortMode(value: string | null): value is SortMode {
   return (
     value === 'random' ||
@@ -109,12 +104,7 @@ function isSortMode(value: string | null): value is SortMode {
   );
 }
 
-/**
- * Extracts validated filter state from URL query parameters.
- *
- * @param {string} searchStr - Query string from location.search.
- * @returns {ShowcaseUrlState} Parsed filter state.
- */
+/** Extracts validated catalog filter state from location search query parameters. */
 function parseUrlState(searchStr: string): ShowcaseUrlState {
   const params = new URLSearchParams(searchStr);
   const onlyFeatured = params.get('featured') === 'true';
@@ -131,6 +121,12 @@ function parseUrlState(searchStr: string): ShowcaseUrlState {
   const rawPlatform = params.get('platform');
   const platform: PlatformFilter = isPlatformFilter(rawPlatform) ? rawPlatform : 'all';
 
+  const rawDistribution = params.get('via') || params.get('distribution');
+  const distribution: DistributionFilter =
+    rawDistribution === 'playStore'
+      ? 'playStore'
+      : (rawDistribution === 'openSource' || rawDistribution === 'github' ? 'openSource' : 'all');
+
   const developer = params.get('dev') || params.get('developer') || null;
   const search = params.get('q') || params.get('search') || '';
 
@@ -144,18 +140,14 @@ function parseUrlState(searchStr: string): ShowcaseUrlState {
     category,
     subCategory,
     platform,
+    distribution,
     developer,
     search,
     sort,
   };
 }
 
-/**
- * Constructs URL search parameter string from filter state.
- *
- * @param {ShowcaseUrlState} state - Active filter state.
- * @returns {string} URL query string with leading question mark or empty string.
- */
+/** Serializes active filter state into URL search parameters. */
 function buildUrlSearch(state: ShowcaseUrlState): string {
   const params = new URLSearchParams();
   if (state.onlyFeatured) params.set('featured', 'true');
@@ -164,6 +156,7 @@ function buildUrlSearch(state: ShowcaseUrlState): string {
   if (state.category !== 'all') params.set('category', state.category);
   if (state.subCategory !== 'all') params.set('subcategory', state.subCategory);
   if (state.platform !== 'all') params.set('platform', state.platform);
+  if (state.distribution !== 'all') params.set('via', state.distribution);
   if (state.developer) params.set('dev', state.developer);
   if (state.search.trim()) params.set('q', state.search.trim());
   if (state.sort !== 'random') params.set('sort', state.sort);
@@ -172,14 +165,23 @@ function buildUrlSearch(state: ShowcaseUrlState): string {
 }
 
 /**
- * Dropdown selector for catalog sorting order with outside-click dismissal.
- *
- * @param {object} props - Component properties.
- * @param {SortMode} props.value - Currently active sort mode.
- * @param {SortOption[]} props.options - Available sorting options.
- * @param {(mode: SortMode) => void} props.onChange - Selection change callback.
- * @returns {React.JSX.Element} Rendered dropdown trigger and popup menu.
+ * Checks whether an alphanumeric token matches concatenated adjacent words starting at word boundaries.
+ * Prevents false substring matches across internal word boundaries (such as 'glyph eyes' matching 'hey').
  */
+function matchesCompoundWord(text: string, token: string): boolean {
+  const words = text.toLowerCase().split(/[^a-z0-9]+/).filter(Boolean);
+  for (let i = 0; i < words.length; i++) {
+    let combined = '';
+    for (let j = i; j < words.length; j++) {
+      combined += words[j];
+      if (combined === token || combined.startsWith(token)) return true;
+      if (combined.length > token.length) break;
+    }
+  }
+  return false;
+}
+
+/** Dropdown menu for catalog sort mode with outside-click dismissal. */
 function CustomSortDropdown({
   value,
   options,
@@ -192,19 +194,7 @@ function CustomSortDropdown({
   const [isOpen, setIsOpen] = useState(false);
   const dropdownRef = useRef<HTMLDivElement>(null);
 
-  useEffect(() => {
-    function handleClickOutside(e: MouseEvent) {
-      if (dropdownRef.current && e.target instanceof Node && !dropdownRef.current.contains(e.target)) {
-        setIsOpen(false);
-      }
-    }
-    if (isOpen) {
-      document.addEventListener('mousedown', handleClickOutside);
-    }
-    return () => {
-      document.removeEventListener('mousedown', handleClickOutside);
-    };
-  }, [isOpen]);
+  useClickOutside(dropdownRef, () => setIsOpen(false), isOpen);
 
   const selectedOption = options.find((o) => o.id === value) || options[0];
 
@@ -259,11 +249,8 @@ function CustomSortDropdown({
 const SESSION_SEED_KEY = 'nothing_showcase_seed';
 
 /**
- * Retrieves an existing deterministic shuffle seed from URL parameters or session storage,
- * generating and persisting a new pseudo-random seed if none exists for the active session.
- *
- * @param {string} [searchStr] - Optional raw URL query string (e.g. location.search).
- * @returns {number} Deterministic integer seed for Fisher-Yates array shuffling.
+ * Restores the deterministic shuffle seed from URL params or sessionStorage.
+ * Generates and stores a new seed on first visit.
  */
 function getOrInitSeed(searchStr?: string): number {
   if (!ExecutionEnvironment.canUseDOM) return 42;
@@ -294,12 +281,7 @@ function getOrInitSeed(searchStr?: string): number {
   }
 }
 
-/**
- * Generates a fresh pseudorandom integer seed, persists it to session storage,
- * and returns it to trigger an on-demand catalog reshuffle.
- *
- * @returns {number} Newly generated random seed.
- */
+/** Generates and persists a new random seed for on-demand catalog shuffling. */
 function generateAndSaveNewSeed(): number {
   const newSeed = Math.floor(Math.random() * 100000) + 1;
   if (ExecutionEnvironment.canUseDOM) {
@@ -311,9 +293,8 @@ function generateAndSaveNewSeed(): number {
 }
 
 /**
- * Main Community Showcase page rendering searchable, filterable catalog of community creations.
- *
- * @returns {React.JSX.Element} Showcase page layout.
+ * Community Showcase catalog route with full-text search, multi-taxonomy filtering,
+ * sort order controls, and deep-linkable URL search parameter synchronization.
  */
 export default function ShowcasePage(): React.JSX.Element {
   const history = useHistory();
@@ -327,6 +308,7 @@ export default function ShowcasePage(): React.JSX.Element {
   const [selectedCategory, setSelectedCategoryState] = useState<string>(initialUrlState.category);
   const [selectedSubCategory, setSelectedSubCategoryState] = useState<string>(initialUrlState.subCategory);
   const [selectedPlatform, setSelectedPlatformState] = useState<PlatformFilter>(initialUrlState.platform);
+  const [selectedDistribution, setSelectedDistributionState] = useState<DistributionFilter>(initialUrlState.distribution);
   const [selectedDeveloper, setSelectedDeveloperState] = useState<string | null>(initialUrlState.developer);
   const [searchQuery, setSearchQueryState] = useState<string>(initialUrlState.search);
   const [sortMode, setSortModeState] = useState<SortMode>(initialUrlState.sort);
@@ -351,6 +333,7 @@ export default function ShowcasePage(): React.JSX.Element {
     setSelectedCategoryState(parsed.category);
     setSelectedSubCategoryState(parsed.subCategory);
     setSelectedPlatformState(parsed.platform);
+    setSelectedDistributionState(parsed.distribution);
     setSelectedDeveloperState(parsed.developer);
     setSortModeState(parsed.sort);
 
@@ -388,6 +371,7 @@ export default function ShowcasePage(): React.JSX.Element {
         category: selectedCategory,
         subCategory: selectedSubCategory,
         platform: selectedPlatform,
+        distribution: selectedDistribution,
         developer: selectedDeveloper,
         search: searchQuery,
         sort: sortMode,
@@ -400,6 +384,7 @@ export default function ShowcasePage(): React.JSX.Element {
       setSelectedCategoryState(next.category);
       setSelectedSubCategoryState(next.subCategory);
       setSelectedPlatformState(next.platform);
+      setSelectedDistributionState(next.distribution);
       setSelectedDeveloperState(next.developer);
       setSearchQueryState(next.search);
       setSortModeState(next.sort);
@@ -423,6 +408,7 @@ export default function ShowcasePage(): React.JSX.Element {
       selectedCategory,
       selectedSubCategory,
       selectedPlatform,
+      selectedDistribution,
       selectedDeveloper,
       searchQuery,
       sortMode,
@@ -440,17 +426,27 @@ export default function ShowcasePage(): React.JSX.Element {
     };
   }, []);
 
-  // Global keyboard shortcut: pressing '/' focuses the search field
+  // Focus showcase search input on '/' when not typing in editable fields.
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === '/' && document.activeElement !== searchInputRef.current) {
-        const tagName = document.activeElement?.tagName?.toLowerCase();
-        if (tagName !== 'input' && tagName !== 'textarea') {
-          e.preventDefault();
-          searchInputRef.current?.focus();
-        }
+      if (e.key !== '/') return;
+
+      const activeEl = document.activeElement;
+      if (activeEl === searchInputRef.current) return;
+
+      const isEditable =
+        activeEl &&
+        (activeEl.tagName === 'INPUT' ||
+          activeEl.tagName === 'TEXTAREA' ||
+          activeEl.tagName === 'SELECT' ||
+          activeEl.hasAttribute('contenteditable'));
+
+      if (!isEditable) {
+        e.preventDefault();
+        searchInputRef.current?.focus();
       }
     };
+
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
   }, []);
@@ -493,6 +489,7 @@ export default function ShowcasePage(): React.JSX.Element {
         category: selectedCategory,
         subCategory: selectedSubCategory,
         platform: selectedPlatform,
+        distribution: selectedDistribution,
         developer: selectedDeveloper,
         search: searchQuery,
         sort: sortMode,
@@ -512,6 +509,7 @@ export default function ShowcasePage(): React.JSX.Element {
     selectedCategory,
     selectedSubCategory,
     selectedPlatform,
+    selectedDistribution,
     selectedDeveloper,
     sortMode,
     history,
@@ -546,8 +544,6 @@ export default function ShowcasePage(): React.JSX.Element {
 
     if (source === 'apps') {
       filters = filters.filter((p) => p.id === 'android' || p.id === 'ios');
-    } else if (source === 'projects') {
-      filters = filters.filter((p) => p.id !== 'android' && p.id !== 'ios');
     }
 
     return filters;
@@ -561,6 +557,7 @@ export default function ShowcasePage(): React.JSX.Element {
       category: 'all',
       subCategory: 'all',
       platform: 'all',
+      distribution: 'all',
       developer: devName,
       search: '',
       sort: 'az',
@@ -582,6 +579,7 @@ export default function ShowcasePage(): React.JSX.Element {
       category: 'all',
       subCategory: 'all',
       platform: 'all',
+      distribution: 'all',
       developer: null,
       search: '',
       sort: 'random',
@@ -607,6 +605,7 @@ export default function ShowcasePage(): React.JSX.Element {
       category: 'all',
       subCategory: 'all',
       platform: 'all',
+      distribution: 'all',
     }));
   };
 
@@ -651,6 +650,13 @@ export default function ShowcasePage(): React.JSX.Element {
     }));
   };
 
+  const handleSelectDistribution = (distributionId: DistributionFilter) => {
+    applyState((prev) => ({
+      ...prev,
+      distribution: distributionId,
+    }));
+  };
+
   const handleSelectSortMode = (mode: SortMode) => {
     if (mode === 'random') {
       setShuffleSeed(generateAndSaveNewSeed());
@@ -664,28 +670,20 @@ export default function ShowcasePage(): React.JSX.Element {
   // Multi-dimensional filtering logic with Editor's Choice naturally boosted to top
   const filteredItems = useMemo(() => {
     const matched = sortedBaseItems.filter((item) => {
-      // Filter: Editor's Choice curated items isolation
       if (onlyFeatured && !item.featured) return false;
-
-      // Filter: Source catalog (apps vs projects)
       if (source !== 'all' && item.source !== source) return false;
 
-      // Filter: App Pricing (Free vs Paid, active strictly for apps source)
       if (source === 'apps' && pricing !== 'all') {
         if (pricing === 'paid' && !item.isPaid) return false;
         if (pricing === 'free' && item.isPaid) return false;
       }
 
-      // Filter: Broad Category (H2)
       if (selectedCategory !== 'all' && !(item.categoryKeys || [item.categoryKey]).includes(selectedCategory)) return false;
-
-      // Filter: Subcategory (H3)
       if (selectedSubCategory !== 'all' && !(item.subCategoryKeys || [item.subCategoryKey]).includes(selectedSubCategory)) return false;
-
-      // Filter: Target OS Platform
       if (selectedPlatform !== 'all' && !(item.platformOS || []).includes(selectedPlatform)) return false;
+      if (selectedDistribution === 'playStore' && !item.links.playStore) return false;
+      if (selectedDistribution === 'openSource' && !isOpenSourceItem(item)) return false;
 
-      // Filter: Developer
       if (selectedDeveloper) {
         const target = selectedDeveloper.toLowerCase().trim();
         const rawMatch = item.developer.toLowerCase().trim() === target;
@@ -693,17 +691,23 @@ export default function ShowcasePage(): React.JSX.Element {
         if (!rawMatch && !devMatch) return false;
       }
 
-      // Filter: Search query
       if (searchQuery.trim()) {
         const query = searchQuery.toLowerCase().trim();
-        const matchTitle = item.title.toLowerCase().includes(query);
-        const matchDev = item.developer.toLowerCase().includes(query);
-        const matchDesc = item.description.toLowerCase().includes(query);
-        const matchCat = item.category?.toLowerCase().includes(query);
-        const matchSubCat = item.subCategory?.toLowerCase().includes(query);
+        const searchTokens = query.split(/\s+/).filter(Boolean);
+        const searchableText = `${item.title} ${item.developer} ${item.description} ${item.category || ''} ${item.subCategory || ''}`.toLowerCase();
 
-        if (!matchTitle && !matchDev && !matchDesc && !matchCat && !matchSubCat) {
-          return false;
+        const matchesAllTokens = searchTokens.every((token) => {
+          if (searchableText.includes(token)) return true;
+          const cleanToken = token.replace(/[^a-z0-9]/g, '');
+          return Boolean(cleanToken) && matchesCompoundWord(searchableText, cleanToken);
+        });
+
+        if (!matchesAllTokens) {
+          // Check full query as a compound term when individual tokens do not match
+          const cleanQuery = query.replace(/[^a-z0-9]/g, '');
+          if (!cleanQuery || !matchesCompoundWord(searchableText, cleanQuery)) {
+            return false;
+          }
         }
       }
 
@@ -716,6 +720,7 @@ export default function ShowcasePage(): React.JSX.Element {
       selectedCategory !== 'all' ||
       selectedSubCategory !== 'all' ||
       selectedPlatform !== 'all' ||
+      selectedDistribution !== 'all' ||
       Boolean(selectedDeveloper) ||
       searchQuery.trim().length > 0;
 
@@ -738,6 +743,7 @@ export default function ShowcasePage(): React.JSX.Element {
     selectedCategory,
     selectedSubCategory,
     selectedPlatform,
+    selectedDistribution,
     selectedDeveloper,
     searchQuery,
     sortMode,
@@ -753,6 +759,7 @@ export default function ShowcasePage(): React.JSX.Element {
     selectedCategory,
     selectedSubCategory,
     selectedPlatform,
+    selectedDistribution,
     selectedDeveloper,
     searchQuery,
     sortMode,
@@ -775,6 +782,7 @@ export default function ShowcasePage(): React.JSX.Element {
     if (selectedCategory !== 'all') count++;
     if (selectedSubCategory !== 'all') count++;
     if (selectedPlatform !== 'all') count++;
+    if (selectedDistribution !== 'all') count++;
     if (selectedDeveloper !== null) count++;
     if (searchQuery.trim().length > 0) count++;
     return count;
@@ -785,11 +793,37 @@ export default function ShowcasePage(): React.JSX.Element {
     selectedCategory,
     selectedSubCategory,
     selectedPlatform,
+    selectedDistribution,
     selectedDeveloper,
     searchQuery,
   ]);
 
   const hasActiveFilters = activeFilterCount > 0;
+
+  const [isSidebarCollapsed, setIsSidebarCollapsed] = useState(() => {
+    if (ExecutionEnvironment.canUseDOM) {
+      return localStorage.getItem('showcase_sidebar_collapsed') === 'true';
+    }
+    return false;
+  });
+
+  const handleToggleSidebar = useCallback(() => {
+    setIsSidebarCollapsed((prev) => {
+      const next = !prev;
+      if (ExecutionEnvironment.canUseDOM) {
+        localStorage.setItem('showcase_sidebar_collapsed', String(next));
+      }
+      return next;
+    });
+  }, []);
+
+  useEffect(() => {
+    if (!ExecutionEnvironment.canUseDOM) return;
+    const handleEvent = () => handleToggleSidebar();
+    window.addEventListener('toggle-showcase-sidebar', handleEvent);
+    return () => window.removeEventListener('toggle-showcase-sidebar', handleEvent);
+  }, [handleToggleSidebar]);
+
 
   return (
     <Layout
@@ -828,14 +862,28 @@ export default function ShowcasePage(): React.JSX.Element {
               selectedPlatform={selectedPlatform}
               onSelectPlatform={handleSelectPlatform}
               availablePlatforms={availablePlatforms}
-              onResetAll={handleResetFilters}
-              hasActiveFilters={hasActiveFilters}
+              selectedDistribution={selectedDistribution}
+              onSelectDistribution={handleSelectDistribution}
+              isCollapsed={isSidebarCollapsed}
             />
 
             {/* Main Content Area */}
             <main className={styles.mainContent}>
               {/* Command toolbar */}
               <div className={styles.toolbar}>
+                {/* Desktop Sidebar Toggle Button */}
+                <button
+                  type="button"
+                  onClick={handleToggleSidebar}
+                  className={clsx(
+                    styles.sidebarTriggerBtn,
+                    !isSidebarCollapsed && styles.sidebarTriggerBtnActive
+                  )}
+                  title={isSidebarCollapsed ? "Expand filters" : "Collapse filters"}
+                  aria-label="Toggle filters sidebar"
+                >
+                  <LuPanelLeft size={15} />
+                </button>
                 {/* Integrated Search Input */}
                 <div className={styles.searchSection}>
                   <FaMagnifyingGlass className={styles.searchIcon} size={14} />
@@ -972,6 +1020,19 @@ export default function ShowcasePage(): React.JSX.Element {
                             type="button"
                             onClick={() => handleSelectPlatform('all')}
                             aria-label="Remove platform filter"
+                          >
+                            <FaXmark size={9} />
+                          </button>
+                        </span>
+                      )}
+
+                      {selectedDistribution !== 'all' && (
+                        <span className={styles.activeTag}>
+                          <span>{selectedDistribution === 'playStore' ? 'Play Store' : 'Open Source'}</span>
+                          <button
+                            type="button"
+                            onClick={() => handleSelectDistribution('all')}
+                            aria-label="Remove availability filter"
                           >
                             <FaXmark size={9} />
                           </button>
@@ -1154,6 +1215,8 @@ export default function ShowcasePage(): React.JSX.Element {
         selectedPlatform={selectedPlatform}
         onSelectPlatform={handleSelectPlatform}
         availablePlatforms={availablePlatforms}
+        selectedDistribution={selectedDistribution}
+        onSelectDistribution={handleSelectDistribution}
         sortMode={sortMode}
         onSelectSortMode={handleSelectSortMode}
         onResetAll={handleResetFilters}

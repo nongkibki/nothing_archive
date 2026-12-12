@@ -1,10 +1,5 @@
 /**
- * @file StarMilestones.tsx
- * @description Component that renders stargazing milestones for the repository as an 
- * interactive progress indicator styled to match Nothing's hardware-based LED strip design.
- * 
- * Layer: Home page visualization components.
- * Boundary: Consumes GitHub stats cache hook, renders local HTML segments and SVG icons.
+ * GitHub stargazing milestones progress indicator with Nothing-style glyph styling.
  */
 
 import React, { useMemo } from 'react';
@@ -27,11 +22,6 @@ function fmtCount(n: number): string {
   return n.toString();
 }
 
-/**
- * StarMilestones component.
- * Evaluates repository stargazers count, computes progress for discrete segments, 
- * and handles UI state rendering.
- */
 export default function StarMilestones(): React.JSX.Element {
   // Shares the deduplicated repo stats fetch with CommitMatrix
   const { stats, loading: statsLoading } = useGitHubRepoStats();
@@ -51,7 +41,7 @@ export default function StarMilestones(): React.JSX.Element {
     if (stars === null) return MILESTONES.map(() => 0);
     return MILESTONES.map((milestone, idx) => {
       if (stars >= milestone) return 100;
-      
+
       // Before the first milestone
       if (idx === 0) {
         return Math.max(0, Math.min(100, (stars / milestone) * 100));
@@ -59,7 +49,7 @@ export default function StarMilestones(): React.JSX.Element {
 
       const prevMilestone = MILESTONES[idx - 1];
       if (stars <= prevMilestone) return 0;
-      
+
       // Partial progress inside this segment
       return Math.max(0, Math.min(100, ((stars - prevMilestone) / (milestone - prevMilestone)) * 100));
     });
@@ -83,8 +73,11 @@ export default function StarMilestones(): React.JSX.Element {
       <TorxScrew className={clsx(styles.screw, styles.screwBottomRight)} rotation={20} />
 
       <div className={styles.milestoneHeader}>
-        <div className={styles.liveStats}>
-          <span className={styles.liveText}>{stars.toLocaleString()} stargazers</span>
+        <div className={styles.headerTitleGroup}>
+          <span className={styles.widgetTitle}>Stargazers</span>
+          <span className={styles.targetPill}>
+            <span>{allReached ? 'Completed' : `Target ${fmtCount(MILESTONES[nextIdx])}`}</span>
+          </span>
         </div>
 
         {/*
@@ -215,5 +208,3 @@ export default function StarMilestones(): React.JSX.Element {
     </div>
   );
 }
-
-

@@ -1,13 +1,8 @@
 /**
- * @file ShowcaseFilterDrawer.tsx
- * @description Mobile filter drawer modal (< 1024px) for the Community Showcase catalog.
- * Provides faceted navigation across catalog sources, target platforms, categories, and sort modes.
- * 
- * Layer: Presentation / Modal Filter Sheet.
- * Boundary: Consumes taxonomy filter state and dispatches selection events.
+ * Mobile filter drawer sheet (< 1024px) for the Community Showcase catalog.
  */
 
-import React, { useEffect } from 'react';
+import React, { useState, useEffect } from 'react';
 import {
   FaXmark,
   FaRotateLeft,
@@ -17,6 +12,8 @@ import {
   FaWindows,
   FaLinux,
   FaGlobe,
+  FaGooglePlay,
+  FaGithub,
   FaLayerGroup,
   FaMobileScreenButton,
   FaCode,
@@ -30,10 +27,12 @@ import clsx from 'clsx';
 import {
   type SourceFilter,
   type PlatformFilter,
+  type DistributionFilter,
   type SortMode,
   type CategoryOption,
   type SubCategoryOption,
   SOURCE_TABS,
+  DISTRIBUTION_FILTERS,
   PricingFilter,
 } from '../data/showcase-data';
 import styles from './ShowcaseFilterDrawer.module.css';
@@ -67,6 +66,9 @@ interface ShowcaseFilterDrawerProps {
   selectedPlatform: PlatformFilter;
   onSelectPlatform: (platform: PlatformFilter) => void;
   availablePlatforms: { id: PlatformFilter; label: string }[];
+
+  selectedDistribution: DistributionFilter;
+  onSelectDistribution: (distribution: DistributionFilter) => void;
 
   sortMode: SortMode;
   onSelectSortMode: (mode: SortMode) => void;
@@ -119,9 +121,6 @@ function getSourceIcon(s: SourceFilter): React.ReactElement {
 
 /**
  * Mobile filter drawer and bottom-sheet component.
- *
- * @param {ShowcaseFilterDrawerProps} props - Component properties.
- * @returns {React.JSX.Element | null} Rendered bottom sheet or null if closed.
  */
 export default function ShowcaseFilterDrawer({
   isOpen,
@@ -141,18 +140,45 @@ export default function ShowcaseFilterDrawer({
   selectedPlatform,
   onSelectPlatform,
   availablePlatforms,
+  selectedDistribution,
+  onSelectDistribution,
   sortMode,
   onSelectSortMode,
   onResetAll,
   hasActiveFilters,
   totalMatches,
 }: ShowcaseFilterDrawerProps): React.JSX.Element | null {
-  // Prevent body scrolling when sheet is open on mobile
+  const [isMounted, setIsMounted] = useState(isOpen);
+  const [isExiting, setIsExiting] = useState(false);
+
   useEffect(() => {
-    if (!isOpen) return;
+    if (isOpen) {
+      setIsMounted(true);
+      setIsExiting(false);
+    } else if (isMounted) {
+      setIsExiting(true);
+      // 220ms matches slide-out exit animation before unmounting from DOM.
+      const timer = setTimeout(() => {
+        setIsMounted(false);
+        setIsExiting(false);
+      }, 220);
+      return () => clearTimeout(timer);
+    }
+  }, [isOpen, isMounted]);
+
+  useEffect(() => {
+    if (!isMounted) return;
 
     const originalOverflow = document.body.style.overflow;
     document.body.style.overflow = 'hidden';
+
+    return () => {
+      document.body.style.overflow = originalOverflow;
+    };
+  }, [isMounted]);
+
+  useEffect(() => {
+    if (!isMounted || isExiting) return;
 
     const handleKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') onClose();
@@ -160,24 +186,23 @@ export default function ShowcaseFilterDrawer({
 
     window.addEventListener('keydown', handleKeyDown);
     return () => {
-      document.body.style.overflow = originalOverflow;
       window.removeEventListener('keydown', handleKeyDown);
     };
-  }, [isOpen, onClose]);
+  }, [isMounted, isExiting, onClose]);
 
-  if (!isOpen) return null;
+  if (!isMounted) return null;
 
   return (
     <div
-      className={styles.overlay}
+      className={clsx(styles.overlay, isExiting && styles.overlayExiting)}
       onClick={(e) => {
-        if (e.target === e.currentTarget) onClose();
+        if (e.target === e.currentTarget && !isExiting) onClose();
       }}
       role="dialog"
       aria-modal="true"
       aria-labelledby="filter-sheet-title"
     >
-      <div id="filter-sheet-drawer" className={styles.drawer}>
+      <div id="filter-sheet-drawer" className={clsx(styles.drawer, isExiting && styles.drawerExiting)}>
         {/* Mobile Drag Indicator Pill */}
         <div className={styles.dragHandleWrapper}>
           <div className={styles.dragHandle} />
@@ -322,6 +347,42 @@ export default function ShowcaseFilterDrawer({
                   >
                     <span className={styles.platformIcon}>{getPlatformIcon(p.id)}</span>
                     <span>{p.label}</span>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          <div className={styles.section}>
+            <div className={styles.sectionHeader}>
+              <span className={styles.sectionLabel}>Availability</span>
+              {selectedDistribution !== 'all' && (
+                <button
+                  type="button"
+                  onClick={() => onSelectDistribution('all')}
+                  className={styles.sectionClearBtn}
+                >
+                  Reset
+                </button>
+              )}
+            </div>
+            <div className={styles.platformGrid}>
+              {DISTRIBUTION_FILTERS.map((dist) => {
+                const isSelected = selectedDistribution === dist.id;
+                return (
+                  <button
+                    key={dist.id}
+                    type="button"
+                    onClick={() => onSelectDistribution(isSelected ? 'all' : dist.id)}
+                    className={clsx(
+                      styles.platformChip,
+                      isSelected && styles.platformChipActive
+                    )}
+                  >
+                    <span className={styles.platformIcon}>
+                      {dist.id === 'playStore' ? <FaGooglePlay size={11} /> : <FaGithub size={12} />}
+                    </span>
+                    <span>{dist.label}</span>
                   </button>
                 );
               })}

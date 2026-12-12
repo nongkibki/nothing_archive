@@ -1,10 +1,6 @@
 /**
- * @file fetch-github-data.js
- * @description Prebuild script fetching GitHub repository data (contributors, releases, commits, stats)
- * and caching static JSON fallback data in src/data/.
- * 
- * Layer: Prebuild lifecycle scripts.
- * Boundary: Communicates with GitHub REST API via HTTPS, outputting local JSON artifacts.
+ * Prebuild script fetching GitHub repository data (contributors, releases,
+ * commits, stats) and caching static fallback JSON files in src/data/.
  */
 
 const fs = require('fs');
@@ -56,22 +52,17 @@ function writeFallback(filePath, fallback, label) {
   }
 }
 
-// --- Individual fetchers ---
-
 /**
- * Fetches contributors from the GitHub API and compiles them into a static JSON fallback file.
- * Automatically resolves profile names, avatars, and HTML URLs for core team members, the branding
- * contributor, and top general contributors. Keeps existing metadata overrides from previous builds.
- * 
- * @note To ensure core team members who might not be in the top 100 contributors list returned by
- * the GitHub API are still included, we iterate over the unified list of target logins and fetch
- * individual profiles via the GitHub API if they are missing from the general list.
+ * Compiles contributors into a static JSON fallback file.
+ * Pulls profile names, avatars, and URLs for core team members, branding,
+ * and top contributors. If a core member is missing from the top-100 list,
+ * fetches their profile directly from the GitHub user endpoint.
  */
 async function fetchContributors() {
   const filePath = path.join(OUT_DIR, 'contributors.json');
   const label = 'contributors';
 
-  // Try to load existing contributor name and html_url mappings to avoid re-fetching and preserve custom links
+  // Load existing name and URL mappings to reduce network calls and preserve custom links
   const existingNames = {};
   const existingHtmlUrls = {};
   try {
@@ -95,61 +86,54 @@ async function fetchContributors() {
   try {
     const { data } = await fetchJSON('/repos/spike0en/nothing_archive/contributors?per_page=100');
 
-    // Read the manually maintained core team, branding logins, custom names, and custom URL overrides from contributor-metadata.json
     const metadataPath = path.join(OUT_DIR, 'contributor-metadata.json');
     let coreLogins = [];
+    let keyLogins = [];
     let brandingLogin = '';
     let customUrls = {};
     let customNames = {};
+    let customAvatars = {};
     try {
       if (fs.existsSync(metadataPath)) {
         const metadata = JSON.parse(fs.readFileSync(metadataPath, 'utf8'));
-        coreLogins = metadata.core || [];
+        const leadLogins = metadata.lead ? [metadata.lead] : [];
+        const foundationalLogins = metadata.foundational || [];
+        keyLogins = metadata.key || [];
+        coreLogins = metadata.core || [...leadLogins, ...foundationalLogins];
         brandingLogin = metadata.branding?.login || '';
         customUrls = metadata.customUrls || {};
         customNames = metadata.customNames || {};
+        customAvatars = metadata.customAvatars || {};
       }
     } catch (e) {
       console.warn(`[${label}] Failed to read contributor-metadata.json: ${e.message}`);
     }
 
-    const coreSet = new Set(coreLogins);
     const loginsToResolve = new Set();
-
-    // 1. Gather all target logins to resolve: core, branding, and top 6 active general contributors.
     coreLogins.forEach(login => loginsToResolve.add(login));
+    keyLogins.forEach(login => loginsToResolve.add(login));
 
     if (brandingLogin) {
       loginsToResolve.add(brandingLogin);
     }
 
-    let generalCount = 0;
     for (const c of data) {
-      if (!coreSet.has(c.login)) {
+      if (c && c.login) {
         loginsToResolve.add(c.login);
-        generalCount++;
-        if (generalCount >= 6) {
-          break;
-        }
       }
     }
 
-    // 2. Loop through all gathered target logins and compile their full contributor objects.
     const contributors = [];
     for (const login of loginsToResolve) {
-      // Find if they exist in the repository-wide contributors list
       const apiContrib = data.find(c => c.login === login);
 
-      // Prioritize custom name overrides defined in contributor-metadata.json, then cached names, then GitHub API default
       let name = customNames[login] || existingNames[login];
-      let avatar_url = apiContrib ? apiContrib.avatar_url : '';
-      // Prioritize custom URL overrides defined in contributor-metadata.json, then fallback to repository author commits search link
+      let avatar_url = customAvatars[login] || (apiContrib ? apiContrib.avatar_url : '');
       let html_url = customUrls[login] || `https://github.com/spike0en/nothing_archive/commits?author=${login}`;
-      // Default to 0 contributions if they are not in the repository API's contributors list
       let contributions = apiContrib ? apiContrib.contributions : 0;
 
-      // Fetch the full user profile if name or avatar_url are missing (e.g. for core members not in API contributors list)
-      if (!name || !avatar_url) {
+      // Profile details are only queried when avatar_url is missing from the list
+      if (!avatar_url) {
         try {
           const userProfile = await fetchJSON(`/users/${login}`);
           name = name || userProfile.data?.name || login;
@@ -158,6 +142,8 @@ async function fetchContributors() {
           console.warn(`[${label}] Failed to fetch profile details for ${login}: ${err.message}`);
           name = name || login;
         }
+      } else if (!name) {
+        name = login;
       }
 
       contributors.push({
@@ -237,13 +223,30 @@ async function fetchReleases() {
 
 async function fetchCommits() {
   const filePath = path.join(OUT_DIR, 'commits.json');
+  const metadataPath = path.join(OUT_DIR, 'contributor-metadata.json');
   const label = 'commits';
   try {
+    let customAvatars = {};
+    if (fs.existsSync(metadataPath)) {
+      try {
+        const metadata = JSON.parse(fs.readFileSync(metadataPath, 'utf8'));
+        customAvatars = metadata.customAvatars || {};
+      } catch (e) {
+        console.warn(`[${label}] Failed to parse contributor metadata: ${e.message}`);
+      }
+    }
+
     const { data: rawCommits } = await fetchJSON('/repos/spike0en/nothing_archive/commits?per_page=100');
 
     const commits = rawCommits.map((item) => {
       const fullMessage = item.commit.message || '';
       const author = item.commit.author?.name || item.author?.login || 'Contributor';
+      const authorLogin = item.author?.login || undefined;
+      const authorAvatar =
+        (authorLogin && customAvatars[authorLogin]) ||
+        customAvatars[author] ||
+        item.author?.avatar_url ||
+        (authorLogin ? `https://github.com/${authorLogin}.png?size=40` : undefined);
 
       // Extract co-author names from commit message trailers
       const coAuthors = [];
@@ -257,8 +260,11 @@ async function fetchCommits() {
       return {
         sha: item.sha.substring(0, 7),
         author,
+        authorLogin,
+        authorAvatar,
         coAuthors,
-        date: item.commit.author?.date || new Date().toISOString(),
+        // Committer date preserves chronological ordering when author dates are altered or rebased.
+        date: item.commit.committer?.date || item.commit.author?.date || new Date().toISOString(),
         message: fullMessage.split('\n')[0] || 'Code updates',
       };
     });
@@ -286,16 +292,13 @@ async function fetchRepoStats() {
   }
 }
 
-// --- Main ---
-
 async function main() {
   if (!AUTH_TOKEN) {
-    console.warn('[prefetch] No GITHUB_TOKEN found — running unauthenticated (60 req/hour limit).');
+    console.warn('[prefetch] No GITHUB_TOKEN found: running unauthenticated (60 req/hour limit).');
   } else {
     console.log('[prefetch] Using GITHUB_TOKEN for authenticated requests.');
   }
 
-  // Run all fetchers in parallel for speed
   await Promise.allSettled([
     fetchContributors(),
     fetchReleases(),
@@ -306,17 +309,43 @@ async function main() {
   // Run parse-devices and parse-showcase to extract local device and showcase metadata
   try {
     const { execSync } = require('child_process');
-    execSync('node ' + path.join(__dirname, 'parse-devices.js'), { stdio: 'inherit' });
-    execSync('node ' + path.join(__dirname, 'parse-showcase.js'), { stdio: 'inherit' });
+    execSync(`node "${path.join(__dirname, 'parse-devices.js')}"`, { stdio: 'inherit' });
+    execSync(`node "${path.join(__dirname, 'parse-showcase.js')}"`, { stdio: 'inherit' });
   } catch (e) {
     console.error(`[prefetch] local parsers failed: ${e.message}`);
+  }
+
+  // Cache app update icons locally to avoid hotlinking and CORS/ORB blocking
+  try {
+    const appUpdatesPath = path.join(__dirname, '..', 'src', 'data', 'app_updates.json');
+    const iconsDir = path.join(__dirname, '..', 'static', 'img', 'apps');
+    if (fs.existsSync(appUpdatesPath)) {
+      fs.mkdirSync(iconsDir, { recursive: true });
+      const apps = JSON.parse(fs.readFileSync(appUpdatesPath, 'utf8'));
+      for (const [pkg, item] of Object.entries(apps)) {
+        const destWebp = path.join(iconsDir, `${pkg}.webp`);
+        const destPng = path.join(iconsDir, `${pkg}.png`);
+        if (!fs.existsSync(destWebp) && !fs.existsSync(destPng) && item.iconUrl) {
+          const res = await fetch(item.iconUrl, {
+            headers: { 'User-Agent': 'Mozilla/5.0' },
+            signal: AbortSignal.timeout(5000),
+          });
+          if (res.ok) {
+            const buf = Buffer.from(await res.arrayBuffer());
+            fs.writeFileSync(destWebp, buf);
+          }
+        }
+      }
+    }
+  } catch {
+    // Non-fatal if offline; component falls back to iconUrl
   }
 
   // Auto-sync root CONTRIBUTING.md to website/docs/contributing.md with Docusaurus frontmatter
   const rootContrib = path.join(__dirname, '..', '..', 'CONTRIBUTING.md');
   const docContrib = path.join(__dirname, '..', 'docs', 'contributing.md');
   if (fs.existsSync(rootContrib)) {
-    const frontmatter = `---\nsidebar_position: 2\ntitle: Contributing\ndescription: Guidelines and instructions to contribute to the Nothing Archive project.\n---\n\n`;
+    const frontmatter = `---\nsidebar_position: 2\ntitle: Contributing\ndescription: Guidelines for contributing documentation, showcase entries, and code maintenance.\n---\n\n`;
     fs.writeFileSync(docContrib, frontmatter + fs.readFileSync(rootContrib, 'utf8'));
   }
 
